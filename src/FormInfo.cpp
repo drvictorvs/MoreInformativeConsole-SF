@@ -218,15 +218,6 @@ namespace MIC
 			return std::format("{:.1f}, {:.1f}, {:.1f}", a_pt.x * a_scale, a_pt.y * a_scale, a_pt.z * a_scale);
 		}
 
-		std::string Model(RE::TESForm* a_form)
-		{
-			ScopedTimer timer{ "model" };
-			if (auto* model = starfield_cast<RE::TESModel*>(a_form)) {
-				return Safe::FixedString(&model->model);
-			}
-			return {};
-		}
-
 		std::string EngineDetails(const RE::TESForm* a_form)
 		{
 			ScopedTimer timer{ "engine details" };
@@ -1066,6 +1057,84 @@ namespace MIC
 			return first;
 		}
 
+		// A model path for any base form: its own TESModel first, then a type-specific source.
+		struct ModelResult
+		{
+			std::string path;
+			std::string source;							// where the path came from, when it's not the form itself
+			const void *component{nullptr}; // for the material swap lookup
+		};
+
+		std::string ModelPathAt(const void *a_model)
+		{
+			return a_model ? Safe::FixedString(At(a_model, L::TESModel_Path)) : std::string();
+		}
+
+		ModelResult ModelOf(RE::TESForm *a_form, const RE::TESForm *a_race = nullptr, bool a_female = false)
+		{
+			ScopedTimer timer{"model"};
+			ModelResult out;
+			if (!a_form)
+			{
+				return out;
+			}
+			// Statics, activators, furniture, misc items, weapons... anything whose class includes TESModel.
+			if (auto *model = starfield_cast<RE::TESModel *>(a_form))
+			{
+				out.component = model;
+				out.path = ModelPathAt(model);
+				if (!out.path.empty())
+				{
+					return out;
+				}
+			}
+			switch (a_form->GetFormType())
+			{
+			case RE::FormType::kPKIN:
+			{
+				// The pack-in has no mesh; show the cell that holds its pieces.
+				const auto raw = *reinterpret_cast<const std::uintptr_t*>(At(a_form, L::PKIN_Cell));
+				if (raw & 1) {
+					out.source = std::format("cell {:08X} (unresolved)", static_cast<std::uint32_t>(raw >> 1));
+				} else if (auto* cell = Safe::Form(reinterpret_cast<RE::TESForm*>(raw))) {
+					out.source = "cell " + DescribeWithFile(cell);
+				}
+				break;
+			}
+			case RE::FormType::kARMO:
+			{
+				// The addon the engine would use for this race (or the first one), as in [Worn].
+				std::uint32_t count = 0;
+				bool matched = false;
+				if (auto *arma = PickAddon(a_form, a_race, count, matched))
+				{
+					for (const int sex : {a_female ? 1 : 0, a_female ? 0 : 1})
+					{
+						const void *model = At(arma, L::ARMA_BipedModel[sex]);
+						if (auto path = ModelPathAt(model); !path.empty())
+						{
+							return {std::move(path), "addon " + DescribeWithFile(arma), model};
+						}
+					}
+				}
+				break;
+			}
+			case RE::FormType::kARMA:
+				for (const int sex : {a_female ? 1 : 0, a_female ? 0 : 1})
+				{
+					const void *model = At(a_form, L::ARMA_BipedModel[sex]);
+					if (auto path = ModelPathAt(model); !path.empty())
+					{
+						return {std::move(path), sex ? "female" : "male", model};
+					}
+				}
+				break;
+			default:
+				break;
+			}
+			return out;
+		}
+
 		void AddWornSection(std::vector<InfoSection>& a_out, RE::Actor* a_actor, RE::TESNPC* a_npc)
 		{
 			const auto& settings = Settings::Get();
@@ -1389,13 +1458,39 @@ namespace MIC
 				sec.lines.push_back({ "Editor ID", edid });
 			}
 			AddFileLines(sec, base);
-			if (settings.showModel) {
-				if (const auto model = Model(base); !model.empty()) {
-					sec.lines.push_back({ "Model", model });
+			if (settings.showModel || settings.showMaterialSwaps)
+			{
+				bool female = false;
+				if (auto *npc = actor ? base->As<RE::TESNPC>() : nullptr; npc && Safe::Readable(npc, sizeof(RE::TESNPC)))
+				{
+					const RE::TESActorBaseData &data = *npc;
+					female = data.actorData.actorBaseFlags.all(RE::ACTOR_BASE_DATA::Flag::kFemale);
 				}
-			}
-			if (settings.showMaterialSwaps) {
-				AddSwapLines(sec, starfield_cast<RE::TESModel*>(base), "Material swap");
+				const auto model = ModelOf(base, actor ? Safe::Form(actor->race) : nullptr, female);
+				if (settings.showModel)
+				{
+					if (!model.path.empty())
+					{
+						sec.lines.push_back({"Model", model.source.empty() ? model.path : std::format("{}  ({})", model.path, model.source)});
+					}
+					else
+					{
+						std::string why = TypeName(base);
+						if (base->GetFormType() == RE::FormType::kNPC_)
+						{
+							why += "; see Worn";
+						}
+						else if (!model.source.empty())
+						{
+							why += "; " + model.source;
+						}
+						sec.lines.push_back({"Model", std::format("(none — {})", why)});
+					}
+				}
+				if (settings.showMaterialSwaps)
+				{
+					AddSwapLines(sec, model.component, "Material swap");
+				}
 			}
 			if (settings.showKeywords && settings.maxKeywords > 0) {
 				ScopedTimer kwTimer{ "keywords" };

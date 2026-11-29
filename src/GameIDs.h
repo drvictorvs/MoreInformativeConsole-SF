@@ -105,5 +105,6 @@ namespace MIC::GameID
 		inline constexpr std::size_t LMSW_EntrySize = 0x1C0;
 		inline constexpr std::size_t LMSW_Entry_Key = 0x00;        // BSFixedString (material being replaced)
 		inline constexpr std::size_t LMSW_Entry_Override = 0x10;   // BSFixedString (OverrideMaterialPath)
+		inline constexpr std::size_t PKIN_Cell = 0x198;						 // CNAM; TESForm* after InitItem, (formID << 1) | 1 before
 	}
 }
