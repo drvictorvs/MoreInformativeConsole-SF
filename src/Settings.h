@@ -10,7 +10,7 @@ namespace MIC
 		// General
 		bool          showPanel{ true };
 		bool          printToConsole{ false };
-		std::uint32_t refreshFrames{ 15 };
+		std::uint32_t refreshMs{ 250 };  // how often the panel and highlight update
 		bool          debugLog{ false };
 
 		// Panel
@@ -22,7 +22,7 @@ namespace MIC
 		std::uint32_t scrollUpKey{ 0x21 };        // Windows virtual-key code: PageUp
 		std::uint32_t scrollDownKey{ 0x22 };      // PageDown
 		std::uint32_t scrollLines{ 3 };           // lines per scroll step; 0 = a page
-		std::uint32_t scrollRepeatFrames{ 10 };   // while a key is held, another step every N frames
+		std::uint32_t scrollRepeatMs{ 100 };      // while a key is held, another step every N ms
 		std::uint32_t toggleKey{ 0x09 };          // shows/hides the panel while the console is open; 0 = off
 		double        padding{ 6.0 };             // space between the panel's edge and its text
 		double        widthPercent{ 40.0 };
@@ -40,7 +40,7 @@ namespace MIC
 		// selected in the console, while the console is open
 		bool          highlightSelection{ true };
 		std::uint32_t highlightColor{ 0xF2C14E };
-		double        highlightAlpha{ 0.5 };    // fill opacity, 0-1
+		double        highlightAlpha{ 0.4 };    // fill opacity, 0-1
 		double        highlightOutline{ 1.0 };  // outline thickness; 0 = no outline
 
 		// Sections
@@ -112,5 +112,9 @@ namespace MIC
 
 		// True once after OSF Settings reported a change; the game thread then calls Settings::Load().
 		bool ConsumeChanged();
+
+		// Lists a problem in OSF Settings' Mod Issues tab, if OSF Settings is installed (any thread,
+		// after SFSE's kPostLoad). Logged either way by the caller.
+		void ReportIssue(const char* a_id, bool a_error, const char* a_title, const char* a_impact, const char* a_nextSteps);
 	}
 }

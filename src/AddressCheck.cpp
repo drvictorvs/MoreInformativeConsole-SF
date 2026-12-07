@@ -182,12 +182,18 @@ namespace MIC::Address
 				{ GameID::NiAVObject_VisitLeaves, "NiAVObject leaf visitor (found for this mod)" },
 				{ GameID::HighlightAddVisitor_VTable, "highlight visitor vtable (found for this mod)" },
 			});
+			f.gameTint = CheckGroup("Game console tint", {
+				{ GameID::aConsoleSelectedRefColor, "aConsoleSelectedRefColor:Menu value (found for this mod)" },
+				{ GameID::aConsoleSelectedRefColor_Key, "aConsoleSelectedRefColor:Menu name (found for this mod)" },
+				{ GameID::GeometryTint_Set, "geometry tint (found for this mod)" },
+				{ GameID::GeometryTint_Manager, "geometry tint manager (found for this mod)" },
+			});
 
 			if (!f.core) {
 				REX::ERROR("Core functions are missing for this game version; the plugin stays inactive");
 			}
-			REX::INFO("Address check: panel={} consolePrint={} location={} pluginNames={} inventory={} factionRank={} furniture={} actorValues={} lockDetails={} materialSwaps={} editorIDs={} lookupByEditorID={} selectionHighlight={}",
-				f.core, f.consolePrint, f.location, f.dataHandler, f.inventory, f.factionRank, f.furniture, f.actorValues, f.lockDetails, f.materialSwaps, f.editorIDs, f.lookupByEditorID, f.selectionHighlight);
+			REX::INFO("Address check: panel={} consolePrint={} location={} pluginNames={} inventory={} factionRank={} furniture={} actorValues={} lockDetails={} materialSwaps={} editorIDs={} lookupByEditorID={} selectionHighlight={} gameTint={}",
+				f.core, f.consolePrint, f.location, f.dataHandler, f.inventory, f.factionRank, f.furniture, f.actorValues, f.lockDetails, f.materialSwaps, f.editorIDs, f.lookupByEditorID, f.selectionHighlight, f.gameTint);
 			return f;
 		}
 	}

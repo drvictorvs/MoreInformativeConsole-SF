@@ -87,6 +87,18 @@ namespace MIC::GameID
 	// { vtable; Context* } with Context { HighlightManager*; u32 styleHandle }. For each geometry it sets
 	// the instance's style (ID 48702) and adds the instance to the manager's set.
 	inline constexpr REL::ID HighlightAddVisitor_VTable{ 400574 };
+	// The game's own console tint (MIC 1.4.0 used it; now kept off while the mod's highlight is on).
+	// "aConsoleSelectedRefColor:Menu" (SettingT<INISettingCollection>, object ID 830364): value
+	// 0xAARRGGBB at +8 (ID 830365), name at +0x18 (ID 830367). On every selection change the console
+	// (ID 113588) tints the new reference and untints the old one through ID 100069, but only while the
+	// value is non-zero: set to 0 with a reference tinted, that tint stays until it's cleared by hand.
+	inline constexpr REL::ID aConsoleSelectedRefColor{ 830365 };      // std::uint32_t
+	inline constexpr REL::ID aConsoleSelectedRefColor_Key{ 830367 };  // const char*
+	// void (Manager*, NiAVObject* root, const float rgba[4]): tints every geometry instance under root;
+	// alpha 0 clears it. Any thread (it queues a render command). The manager pointer is at ID 883606.
+	inline constexpr REL::ID GeometryTint_Set{ 100069 };
+	inline constexpr REL::ID GeometryTint_Manager{ 883606 };  // Manager*
+
 	// "[Highlight]" game settings (value IDs): fDefaultHighlightOutlineHardness, default 0.1.
 	inline constexpr REL::ID fDefaultHighlightOutlineHardness{ 820783 };
 

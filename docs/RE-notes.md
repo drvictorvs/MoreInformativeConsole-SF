@@ -140,6 +140,8 @@ The fill and outline the hand scanner, outpost building and the crafting menus d
 - To highlight an object, walk its 3D with ID 126922 `bool (LocalFunction* visitor, NiAVObject* root)` (calls the visitor's slot 1/2 for each leaf, holding a reference to each node) and the visitor whose vtable is ID 400574: `{ vtable; Context* }`, `Context { HighlightManager*; u32 styleHandle }`. For each geometry (leaf vtable +0x50 = as-geometry; instance handle at geometry +0x1F0) it sets the instance's style (ID 48702) and adds the instance to the manager's set, so walking the same 3D again is harmless. The crafting menu (ID 97833) and others use exactly this; ID 400572 is the matching remove visitor (`Context { HighlightManager* }`).
 - ID 48696 `void (HighlightManager*)` takes the highlight off every instance in the set (checking each handle is still alive) and empties it.
 - `TESObjectREFR` vtable slot 0xAC returns the reference's 3D as an `NiPointer<NiAVObject>` through a hidden pointer.
+- Re-walking the same 3D on every refresh sets every instance's style again, and each set records a change in the renderer's tables (ID 48702 calls into the table's change list). 1.5.1 walks again only when the number of leaves under the root changes, counted with ID 126922 and a visitor of its own (`{ vtable; u32 count }`, slot 2 returns 0 to keep walking).
+- The game's tint (above) is kept at 0 while the mod's highlight is on: a reference tinted before then is cleared with ID 100069 and a zero color (`*ID 883606` is its first argument).
 
 ## Contributing to CommonLibSF
 

@@ -45,7 +45,13 @@ namespace MIC::ConsolePanel
 			double        panelWidth{ 0.0 };   // background size, in the panel's own units
 			double        panelHeight{ 0.0 };
 			double        drawnScrollV{ 1.0 };  // scroll position the scroll bar was drawn for
-			std::uint32_t keyFrames{ 0 };       // frames a scroll key has been held
+			int           heldDirection{ 0 };   // scroll key held: 1 down, -1 up, 0 none
+			std::chrono::steady_clock::time_point nextScroll{};   // when a held scroll key steps again
+			std::chrono::steady_clock::time_point nextRefresh{};  // when the panel next re-reads the selection
+			// Debug log: how often SFSE runs the task (it isn't once per frame).
+			std::chrono::steady_clock::time_point rateStart{};
+			std::uint32_t rateRuns{ 0 };
+			std::uint32_t rateBusy{ 0 };
 			bool          hidden{ false };      // hidden with the show/hide key (until shown again)
 			bool          toggleHeld{ false };
 			std::uint32_t layoutVersion{ 0 };
@@ -555,13 +561,45 @@ namespace MIC::ConsolePanel
 		if (!Address::Get().core) {
 			return;  // never registered in that case; this is a second guard
 		}
-		auto& state = GetState();
+		// SFSE runs permanent tasks several times a frame, on more than one thread at once; one at a
+		// time is enough, and the rest return here.
+		static std::atomic_flag busy;
+		auto&                   state = GetState();
+		if (busy.test_and_set(std::memory_order_acquire)) {
+			++state.rateBusy;  // approximate: only for the debug log
+			return;
+		}
+		struct Release
+		{
+			~Release() { busy.clear(std::memory_order_release); }
+		} release;
+
+		using Clock = std::chrono::steady_clock;
+		const auto now = Clock::now();
 		++state.frame;
 
 		// OSF Settings changes arrive on another thread; re-read them here, on the game thread.
 		if (OSF::ConsumeChanged()) {
 			Settings::Get().Load();
 		}
+		const auto& settings = Settings::Get();
+
+		if (settings.debugLog) {
+			++state.rateRuns;
+			if (state.rateStart == Clock::time_point{}) {
+				state.rateStart = now;
+			} else if (now - state.rateStart >= std::chrono::seconds(10)) {
+				const double seconds = std::chrono::duration<double>(now - state.rateStart).count();
+				REX::INFO("Task: {:.0f} runs a second, {:.0f} more skipped while one was running", state.rateRuns / seconds, state.rateBusy / seconds);
+				state.rateStart = now;
+				state.rateRuns = 0;
+				state.rateBusy = 0;
+			}
+		}
+
+		// Keeps the game's own console tint off while the mod's highlight is on (mods like ClickLight
+		// set it through Console Command Runner). Checked every run, so it's off before the next click.
+		Highlight::KeepGameTintOff();
 
 		auto* ui = RE::UI::GetSingleton();
 		if (!ui) {
@@ -570,10 +608,10 @@ namespace MIC::ConsolePanel
 		static const RE::BSFixedString consoleName{ "Console" };
 		if (!ui->IsMenuOpen(consoleName)) {
 			state.lastPrintedID = 0;  // print again for the same reference after reopening
+			state.nextRefresh = {};   // refresh right after reopening
 			Highlight::Hide();        // shown again on the first refresh after reopening
 			return;
 		}
-		const auto& settings = Settings::Get();
 
 		// Show/hide key: acts on the press, not while held.
 		if (settings.toggleKey != 0) {
@@ -585,22 +623,29 @@ namespace MIC::ConsolePanel
 			state.toggleHeld = held;
 		}
 
-		// Scroll keys, checked every frame so scrolling feels immediate: one step on press, then
-		// another every iScrollRepeatFrames frames while held.
+		// Scroll keys, checked on every run so scrolling feels immediate: one step on press, then,
+		// after a short pause, another every iScrollRepeatMs while held.
 		if (settings.scrollKeys && state.scrollable && !state.hidden) {
 			const bool down = (GetAsyncKeyState(static_cast<int>(settings.scrollDownKey)) & 0x8000) != 0;
 			const bool up = (GetAsyncKeyState(static_cast<int>(settings.scrollUpKey)) & 0x8000) != 0;
 			const int  direction = down ? 1 : (up ? -1 : 0);
+			const auto repeat = std::chrono::milliseconds(std::max<std::uint32_t>(20, settings.scrollRepeatMs));
 			if (direction == 0) {
-				state.keyFrames = 0;
-			} else if (state.keyFrames++ % std::max<std::uint32_t>(1, settings.scrollRepeatFrames) == 0) {
+				state.heldDirection = 0;
+			} else if (direction != state.heldDirection) {
+				state.heldDirection = direction;
+				state.nextScroll = now + std::max<Clock::duration>(repeat, std::chrono::milliseconds(300));
+				ScrollPanel(direction);
+			} else if (now >= state.nextScroll) {
+				state.nextScroll = now + repeat;
 				ScrollPanel(direction);
 			}
 		}
 
-		if (state.frame % settings.refreshFrames != 0) {
+		if (now < state.nextRefresh) {
 			return;
 		}
+		state.nextRefresh = now + std::chrono::milliseconds(std::max<std::uint32_t>(50, settings.refreshMs));
 		Update();
 	}
 }

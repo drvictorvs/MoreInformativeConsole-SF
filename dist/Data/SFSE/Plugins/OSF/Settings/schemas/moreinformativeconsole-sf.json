@@ -20,8 +20,8 @@
       { "key": "scrollKeys", "type": "bool", "label": "Scroll with PageUp/PageDown", "default": true },
       { "key": "scrollLines", "type": "int", "label": "Lines per scroll step", "default": 3, "min": 0, "max": 50,
         "hint": "0 scrolls a whole page." },
-      { "key": "scrollRepeatFrames", "type": "int", "label": "Scroll repeat delay (frames)", "default": 10, "min": 1, "max": 120,
-        "hint": "While a scroll key is held, another step every this many frames. Higher is slower." },
+      { "key": "scrollRepeatMs", "type": "int", "label": "Scroll repeat delay (ms)", "default": 100, "min": 20, "max": 1000,
+        "hint": "While a scroll key is held, another step every this many milliseconds. Higher is slower." },
       { "key": "toggleKey", "type": "int", "label": "Show/hide key (key code)", "default": 9, "min": 0, "max": 254,
         "hint": "Windows virtual-key code: 9 = Tab, 0 = off. Shows or hides the panel while the console is open." },
       { "key": "padding", "type": "float", "label": "Inner margin", "default": 6.0, "min": 0.0, "max": 60.0, "step": 1.0,
@@ -41,9 +41,9 @@
     ],
     "Selection highlight": [
       { "key": "highlightSelection", "type": "bool", "label": "Highlight the selected reference", "default": true,
-        "hint": "While the console is open, with the color fill and outline of the hand scanner and outpost building." },
+        "hint": "While the console is open, with the color fill and outline of the hand scanner and outpost building. Turns off the game's own console tint (aConsoleSelectedRefColor:Menu)." },
       { "key": "highlightColor", "type": "string", "label": "Highlight color", "default": "#F2C14E", "maxLength": 9 },
-      { "key": "highlightOpacity", "type": "float", "label": "Fill opacity", "default": 0.5, "min": 0.0, "max": 1.0, "step": 0.05,
+      { "key": "highlightOpacity", "type": "float", "label": "Fill opacity", "default": 0.4, "min": 0.0, "max": 1.0, "step": 0.05,
         "hint": "0 leaves only the outline." },
       { "key": "highlightOutline", "type": "float", "label": "Outline thickness", "default": 1.0, "min": 0.0, "max": 10.0, "step": 0.25,
         "hint": "0 leaves only the fill. The game's own highlights use 1." }
@@ -101,7 +101,8 @@
       { "key": "showEngineDetails", "type": "bool", "label": "Engine debug text", "default": false }
     ],
     "Diagnostics": [
-      { "key": "refreshFrames", "type": "int", "label": "Refresh every N frames", "default": 15, "min": 1, "max": 120 },
+      { "key": "refreshMs", "type": "int", "label": "Refresh interval (ms)", "default": 250, "min": 50, "max": 5000,
+        "hint": "How often the panel and the highlight update while the console is open. Lower is more current, higher is lighter." },
       { "key": "debugLog", "type": "bool", "label": "Debug log", "default": false,
         "hint": "Writes the selection text and panel layout to MoreInformativeConsoleSF.log." }
     ]

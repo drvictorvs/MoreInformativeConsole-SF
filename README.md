@@ -15,7 +15,7 @@ A Starfield take on Skyrim's More Informative Console. Click a reference with th
 | Position | Coordinates, rotation, scale, cell and its plugin, location, parent locations |
 | Details (off by default) | Combat, invulnerable, talking, scene; actor values, each optional (health, oxygen, carry weight, speed, AI values, the hide-spacesuit and hide-helmet toggles, and any others you name by editor ID), shown as current value and base, on one line or as a list; active magic effects with their source, caster, magnitude and time left; animation graph variables you name; material swaps (layered material swap forms and their material -> override pairs) for the base model and each worn addon; object size; gravity; engine debug text |
 
-While the console is open, the selected reference is also **highlighted** with the same color fill and outline the hand scanner and outpost building use, drawn over the whole object whatever its materials. Its color, fill opacity and outline thickness are settings; the highlight goes away when the console closes.
+While the console is open, the selected reference is also **highlighted** with the same color fill and outline the hand scanner and outpost building use, drawn over the whole object whatever its materials. Its color, fill opacity and outline thickness are settings; the highlight goes away when the console closes. While it's on, the game's own console tint (`aConsoleSelectedRefColor:Menu`, which mods like ClickLight set) is kept off, and such mods are listed in OSF Settings' Mod Issues.
 
 Everything is configurable in the **OSF Settings** menu (under "More Informative Console") when OSF Settings is installed, or in `MoreInformativeConsoleSF.ini` otherwise: each section, width, position, **scale**, **font size**, colors and opacity. When the information is taller than the screen (or a maximum height you set), the panel scrolls with PageUp/PageDown (lines per step and repeat speed are adjustable), or with the mouse wheel if you turn that on. Tab shows or hides the panel while the console is open (the key can be changed or turned off). Menu changes apply right away, the next time the console panel refreshes.
 
@@ -27,7 +27,7 @@ Skyrim's MIC ships a replacement `console.swf` (ActionScript 2) that calls funct
 
 1. **Which reference is selected.** The game writes the selection into the console's `CurrentSelection` text field (through the SWF's `currentSelection` setter). The plugin reads that text and takes the form ID from it, e.g. `Sarah Morgan (00005791)`. This avoids hunting for an engine address that changes with each patch.
 2. **The panel.** The plugin builds the panel at runtime inside the console movie: a Sprite with a TextField, added to `Menu_mc`. It borrows the console history's font, size and color, so it also matches console reskins. It sits just above the console's background, at the right edge by default.
-3. **Timing.** An SFSE permanent task checks every frame whether the console is open. Only while it is open, and only every `iRefreshFrames` frames, does it read the selection and update the panel.
+3. **Timing.** An SFSE permanent task checks whether the console is open. SFSE runs such tasks several times a frame, sometimes on more than one thread at once, so only one run at a time goes ahead, and only while the console is open, every `iRefreshMs` milliseconds (250 by default), does it read the selection and update the panel and the highlight.
 
 ## Address Library safety
 

@@ -30,6 +30,7 @@ namespace MIC::Address
 		bool editorIDs{ false };     // GameIDs.h editor ID map: editor IDs for factions and packages
 		bool lookupByEditorID{ false };  // TESForm::LookupByEditorID: actor values named in the settings
 		bool selectionHighlight{ false };  // GameIDs.h engine highlight (HighlightManager)
+		bool gameTint{ false };            // GameIDs.h the game's own console tint, kept off
 	};
 
 	// Runs the check the first time; afterwards returns the cached result.

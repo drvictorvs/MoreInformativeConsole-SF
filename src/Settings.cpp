@@ -1,6 +1,7 @@
 #include "Settings.h"
 
 #include "vendor/OSFSettings.h"
+#include "vendor/OSFSettings_Diagnostics.h"
 
 namespace MIC
 {
@@ -32,7 +33,7 @@ namespace MIC
 			return {
 				{ "General", "bShowPanel", "showPanel", Kind::Bool, &s.showPanel },
 				{ "General", "bPrintToConsole", "printToConsole", Kind::Bool, &s.printToConsole },
-				{ "General", "iRefreshFrames", "refreshFrames", Kind::UInt, &s.refreshFrames, 1, 240 },
+				{ "General", "iRefreshMs", "refreshMs", Kind::UInt, &s.refreshMs, 50, 5000 },
 				{ "General", "bDebugLog", "debugLog", Kind::Bool, &s.debugLog },
 
 				{ "Panel", "bAlignRight", "alignment", Kind::Align, &s.alignRight },
@@ -43,7 +44,7 @@ namespace MIC
 				{ "Panel", "iScrollUpKey", nullptr, Kind::UInt, &s.scrollUpKey, 1, 254 },
 				{ "Panel", "iScrollDownKey", nullptr, Kind::UInt, &s.scrollDownKey, 1, 254 },
 				{ "Panel", "iScrollLines", "scrollLines", Kind::UInt, &s.scrollLines, 0, 50 },
-				{ "Panel", "iScrollRepeatFrames", "scrollRepeatFrames", Kind::UInt, &s.scrollRepeatFrames, 1, 120 },
+				{ "Panel", "iScrollRepeatMs", "scrollRepeatMs", Kind::UInt, &s.scrollRepeatMs, 20, 1000 },
 				{ "Panel", "iToggleKey", "toggleKey", Kind::UInt, &s.toggleKey, 0, 254 },
 				{ "Panel", "fPadding", "padding", Kind::Double, &s.padding, 0.0, 60.0 },
 				{ "Panel", "fWidthPercent", "widthPercent", Kind::Double, &s.widthPercent, 10, 100 },
@@ -354,6 +355,21 @@ namespace MIC
 		bool ConsumeChanged()
 		{
 			return g_osfChanged.exchange(false);
+		}
+
+		void ReportIssue(const char* a_id, bool a_error, const char* a_title, const char* a_impact, const char* a_nextSteps)
+		{
+			namespace Diagnostics = OSFSettings::API::Diagnostics;
+			static Diagnostics::Client client;
+			static const bool          ready = client.Init();
+			if (!ready) {
+				return;
+			}
+			const auto status = client.Report({ kModID, a_id, a_error ? Diagnostics::Severity::Error : Diagnostics::Severity::Warning,
+				a_title, a_impact, a_nextSteps });
+			if (status != OSFSettings::API::Status::Ok) {
+				REX::WARN("OSF Settings: reporting '{}' to Mod Issues failed (status {})", a_id, std::to_underlying(status));
+			}
 		}
 	}
 }

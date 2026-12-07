@@ -15,4 +15,10 @@ namespace MIC::Highlight
 
 	// The console is closed: take the highlight off.
 	void Hide();
+
+	// Every task run, console open or not: while the highlight is on, keeps the game's own console
+	// tint (aConsoleSelectedRefColor:Menu) at 0, so only one highlight shows. The first time, also
+	// looks for Console Command Runner files that set it (ClickLight and the like) and reports them
+	// in OSF Settings' Mod Issues.
+	void KeepGameTintOff();
 }
