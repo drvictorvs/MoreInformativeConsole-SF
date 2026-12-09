@@ -27,7 +27,7 @@ Skyrim's MIC ships a replacement `console.swf` (ActionScript 2) that calls funct
 
 1. **Which reference is selected.** The game writes the selection into the console's `CurrentSelection` text field (through the SWF's `currentSelection` setter). The plugin reads that text and takes the form ID from it, e.g. `Sarah Morgan (00005791)`. This avoids hunting for an engine address that changes with each patch.
 2. **The panel.** The plugin builds the panel at runtime inside the console movie: a Sprite with a TextField, added to `Menu_mc`. It borrows the console history's font, size and color, so it also matches console reskins. It sits just above the console's background, at the right edge by default.
-3. **Timing.** An SFSE permanent task checks whether the console is open. SFSE runs such tasks several times a frame, sometimes on more than one thread at once, so only one run at a time goes ahead, and only while the console is open, every `iRefreshMs` milliseconds (250 by default), does it read the selection and update the panel and the highlight.
+3. **Timing.** All work on the console movie happens in the console menu's own per-frame call, which the game makes just before it advances the movie, on the thread that advances it, and only once the movie has finished loading. The panel and the highlight are refreshed there every `iRefreshMs` milliseconds (250 by default). A Scaleform movie is only safe to touch from that thread: up to 1.5.1 the panel was driven from an SFSE permanent task, which SFSE runs several times a frame on varying threads, and that can corrupt the console movie's memory and crash the game. The task still runs, but only for work that doesn't touch the movie: settings changes, keeping the game's console tint off, and taking the highlight off when the console closes.
 
 ## Address Library safety
 
@@ -37,7 +37,7 @@ So at load, `AddressCheck.cpp` checks every ID the plugin can reach, directly or
 
 | Missing | Effect |
 |---|---|
-| Address Library file, or any panel ID (UI, form lookup, strings, RTTI cast, Scaleform) | The plugin loads but does nothing. |
+| Address Library file, or any panel ID (UI, form lookup, strings, RTTI cast, Scaleform, the console menu's vtable) | The plugin loads but does nothing. |
 | `ConsoleLog` | `bPrintToConsole` is ignored. |
 | `TESObjectREFR::GetCurrentLocation` | No "Location" line. |
 | `TESDataHandler` | "Defined in" shows `unknown`. |

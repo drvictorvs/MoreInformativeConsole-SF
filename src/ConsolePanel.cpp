@@ -2,7 +2,9 @@
 
 #include "AddressCheck.h"
 #include "FormInfo.h"
+#include "GameIDs.h"
 #include "Highlight.h"
+#include "SafeMemory.h"
 #include "Settings.h"
 
 // user32 (linked in xmake.lua). Declared here because the shared Windows wrappers don't have it.
@@ -51,9 +53,9 @@ namespace MIC::ConsolePanel
 			// Debug log: how often SFSE runs the task (it isn't once per frame).
 			std::chrono::steady_clock::time_point rateStart{};
 			std::uint32_t rateRuns{ 0 };
-			std::uint32_t rateBusy{ 0 };
 			bool          hidden{ false };      // hidden with the show/hide key (until shown again)
 			bool          toggleHeld{ false };
+			bool          loggedHookThread{ false };
 			std::uint32_t layoutVersion{ 0 };
 		};
 
@@ -62,6 +64,41 @@ namespace MIC::ConsolePanel
 			static State state;
 			return state;
 		}
+
+		// The SFSE task and the console's per-frame call share State, the settings and the highlight,
+		// so only one of them runs its body at a time; the other skips that run (nothing waits, so
+		// nothing can deadlock against the game's own locks).
+		std::atomic_flag g_busy;
+
+		struct Guard
+		{
+			Guard() :
+				owned(!g_busy.test_and_set(std::memory_order_acquire))
+			{}
+			~Guard()
+			{
+				if (owned) {
+					g_busy.clear(std::memory_order_release);
+				}
+			}
+			Guard(const Guard&) = delete;
+			Guard& operator=(const Guard&) = delete;
+
+			bool owned;
+		};
+
+		// Whether the console is open, as the task last saw it (UI::IsMenuOpen). The per-frame call
+		// reads this instead of calling into UI, since the game calls it from inside UI's menu update.
+		std::atomic<bool> g_consoleOpen{ false };
+
+		// Debug log only.
+		std::atomic<std::uint32_t> g_taskSkipped{ 0 };
+		std::atomic<std::uint32_t> g_hookCalls{ 0 };
+		std::atomic<std::uint32_t> g_hookSkipped{ 0 };
+
+		// The console's per-frame call: void (IMenu*, float a_delta, std::uint64_t). See GameIDs.h.
+		using PerFrame_t = void (*)(RE::IMenu*, float, std::uint64_t);
+		PerFrame_t g_originalPerFrame = nullptr;
 
 		double Num(const Value& a_value, double a_default = 0.0)
 		{
@@ -359,24 +396,18 @@ namespace MIC::ConsolePanel
 			}
 		}
 
-		void Update()
+		void Update(RE::IMenu& a_menu)
 		{
 			const auto& settings = Settings::Get();
 			auto&       state = GetState();
 
-			auto* ui = RE::UI::GetSingleton();
-			if (!ui) {
+			if (!a_menu.uiMovie) {
 				return;
 			}
-			static const RE::BSFixedString consoleName{ "Console" };
-			auto menu = ui->GetMenu(consoleName);
-			if (!menu || !menu->uiMovie) {
-				return;
-			}
-			auto& movie = *menu->uiMovie;
+			auto& movie = *a_menu.uiMovie;
 
 			Value console;
-			if (!GetConsoleClip(movie, *menu, console)) {
+			if (!GetConsoleClip(movie, a_menu, console)) {
 				return;
 			}
 
@@ -501,40 +532,28 @@ namespace MIC::ConsolePanel
 	namespace
 	{
 		// Shows or hides the panel right away (the show/hide key), without waiting for a refresh.
-		void SetPanelVisible(bool a_visible)
+		void SetPanelVisible(RE::IMenu& a_menu, bool a_visible)
 		{
-			auto* ui = RE::UI::GetSingleton();
-			if (!ui) {
-				return;
-			}
-			static const RE::BSFixedString consoleName{ "Console" };
-			auto menu = ui->GetMenu(consoleName);
-			if (!menu || !menu->uiMovie) {
+			if (!a_menu.uiMovie) {
 				return;
 			}
 			Value console;
 			Value panel;
 			Value panelName(kPanelName);
-			if (GetConsoleClip(*menu->uiMovie, *menu, console) &&
+			if (GetConsoleClip(*a_menu.uiMovie, a_menu, console) &&
 				console.Invoke("getChildByName", &panel, &panelName, 1) && panel.IsDisplayObject()) {
 				Set(panel, "visible", Value(a_visible && GetState().shownID != 0));
 			}
 		}
 
 		// Scrolls the panel by iScrollLines lines, or a page (a_direction -1 or 1).
-		void ScrollPanel(int a_direction)
+		void ScrollPanel(RE::IMenu& a_menu, int a_direction)
 		{
-			auto* ui = RE::UI::GetSingleton();
-			if (!ui) {
-				return;
-			}
-			static const RE::BSFixedString consoleName{ "Console" };
-			auto menu = ui->GetMenu(consoleName);
-			if (!menu || !menu->uiMovie) {
+			if (!a_menu.uiMovie) {
 				return;
 			}
 			Value console;
-			if (!GetConsoleClip(*menu->uiMovie, *menu, console)) {
+			if (!GetConsoleClip(*a_menu.uiMovie, a_menu, console)) {
 				return;
 			}
 			Value panel;
@@ -554,31 +573,143 @@ namespace MIC::ConsolePanel
 			Set(text, "scrollV", Value(std::clamp(scrollV + a_direction * step, 1.0, std::max(1.0, maxScrollV))));
 			DrawBackground(panel, text);
 		}
+
+		// The console's per-frame call (see Install): the only place the plugin touches the console
+		// movie, on the thread that advances it, and only once the game has finished loading it.
+		void OnAdvance(RE::IMenu& a_menu)
+		{
+			g_hookCalls.fetch_add(1, std::memory_order_relaxed);
+			if (!g_consoleOpen.load(std::memory_order_acquire)) {
+				return;  // closing, or the task hasn't seen it open yet
+			}
+			Guard guard;
+			if (!guard.owned) {
+				g_hookSkipped.fetch_add(1, std::memory_order_relaxed);
+				return;  // the task is running; the next frame refreshes
+			}
+			if (!a_menu.uiMovie) {
+				return;
+			}
+
+			using Clock = std::chrono::steady_clock;
+			const auto  now = Clock::now();
+			const auto& settings = Settings::Get();
+			auto&       state = GetState();
+
+			if (!state.loggedHookThread) {
+				state.loggedHookThread = true;
+				REX::INFO("Console per-frame call: first run (thread {})", REX::W32::GetCurrentThreadId());
+			}
+
+			// Show/hide key: acts on the press, not while held.
+			if (settings.toggleKey != 0) {
+				const bool held = (GetAsyncKeyState(static_cast<int>(settings.toggleKey)) & 0x8000) != 0;
+				if (held && !state.toggleHeld) {
+					state.hidden = !state.hidden;
+					SetPanelVisible(a_menu, !state.hidden);
+				}
+				state.toggleHeld = held;
+			}
+
+			// Scroll keys, checked every frame so scrolling feels immediate: one step on press, then,
+			// after a short pause, another every iScrollRepeatMs while held.
+			if (settings.scrollKeys && state.scrollable && !state.hidden) {
+				const bool down = (GetAsyncKeyState(static_cast<int>(settings.scrollDownKey)) & 0x8000) != 0;
+				const bool up = (GetAsyncKeyState(static_cast<int>(settings.scrollUpKey)) & 0x8000) != 0;
+				const int  direction = down ? 1 : (up ? -1 : 0);
+				const auto repeat = std::chrono::milliseconds(std::max<std::uint32_t>(20, settings.scrollRepeatMs));
+				if (direction == 0) {
+					state.heldDirection = 0;
+				} else if (direction != state.heldDirection) {
+					state.heldDirection = direction;
+					state.nextScroll = now + std::max<Clock::duration>(repeat, std::chrono::milliseconds(300));
+					ScrollPanel(a_menu, direction);
+				} else if (now >= state.nextScroll) {
+					state.nextScroll = now + repeat;
+					ScrollPanel(a_menu, direction);
+				}
+			}
+
+			if (now < state.nextRefresh) {
+				return;
+			}
+			state.nextRefresh = now + std::chrono::milliseconds(std::max<std::uint32_t>(50, settings.refreshMs));
+			Update(a_menu);
+		}
+
+		void PerFrame(RE::IMenu* a_menu, float a_delta, std::uint64_t a_arg)
+		{
+			if (g_originalPerFrame) {
+				g_originalPerFrame(a_menu, a_delta, a_arg);
+			}
+			if (a_menu) {
+				OnAdvance(*a_menu);
+			}
+		}
+
+		// True when the vtable at a_vtable belongs to a_class (MSVC RTTI: the complete object locator
+		// just before the vtable, with offset 0, points to the class's type descriptor).
+		bool IsPrimaryVTableOf(std::uintptr_t a_vtable, std::string_view a_class)
+		{
+			const auto  base = REX::FModule::GetExecutingModule().GetBaseAddress();
+			std::uintptr_t locator = 0;
+			std::uint32_t  offset = 1;
+			std::uint32_t  typeDescriptor = 0;
+			if (!Safe::Read(reinterpret_cast<const void*>(a_vtable - sizeof(void*)), locator) ||
+				!Safe::Read(reinterpret_cast<const void*>(locator + 0x04), offset) ||
+				!Safe::Read(reinterpret_cast<const void*>(locator + 0x0C), typeDescriptor)) {
+				return false;
+			}
+			return offset == 0 && Safe::CString(reinterpret_cast<const char*>(base + typeDescriptor + 0x10), 64) == a_class;
+		}
 	}
 
-	void OnFrame()
+	bool Install()
+	{
+		REL::Relocation<std::uintptr_t> vtable{ GameID::ConsoleVTable };
+		Safe::BeginBatch();
+		if (!IsPrimaryVTableOf(vtable.address(), ".?AVConsole@@")) {
+			REX::ERROR("Address Library ID {} is not the console menu's vtable in this game version; the panel stays off",
+				GameID::ConsoleVTable.id());
+			return false;
+		}
+
+		const auto slot = vtable.address() + sizeof(void*) * GameID::kMenuPerFrameSlot;
+		if (Address::IsPresent(GameID::IMenu_PerFrame.id()) &&
+			*reinterpret_cast<const std::uintptr_t*>(slot) != REL::Relocation<std::uintptr_t>{ GameID::IMenu_PerFrame }.address()) {
+			REX::WARN("The console's per-frame call was already replaced (by another plugin?); the panel runs after it");
+		}
+		g_originalPerFrame = reinterpret_cast<PerFrame_t>(vtable.write_vfunc(GameID::kMenuPerFrameSlot, &PerFrame));
+		REX::INFO("Hooked the console's per-frame call (vtable slot {:#x})", GameID::kMenuPerFrameSlot);
+		return true;
+	}
+
+	void OnTask()
 	{
 		if (!Address::Get().core) {
 			return;  // never registered in that case; this is a second guard
 		}
+
+		// Outside the guard: the per-frame call only reads the flag.
+		static const RE::BSFixedString consoleName{ "Console" };
+		auto*      ui = RE::UI::GetSingleton();
+		const bool open = ui && ui->IsMenuOpen(consoleName);
+		g_consoleOpen.store(open, std::memory_order_release);
+
 		// SFSE runs permanent tasks several times a frame, on more than one thread at once; one at a
-		// time is enough, and the rest return here.
-		static std::atomic_flag busy;
-		auto&                   state = GetState();
-		if (busy.test_and_set(std::memory_order_acquire)) {
-			++state.rateBusy;  // approximate: only for the debug log
+		// time is enough, and the rest return here (as do runs that meet the per-frame call).
+		Guard guard;
+		if (!guard.owned) {
+			g_taskSkipped.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		struct Release
-		{
-			~Release() { busy.clear(std::memory_order_release); }
-		} release;
 
 		using Clock = std::chrono::steady_clock;
 		const auto now = Clock::now();
+		auto&      state = GetState();
 		++state.frame;
 
-		// OSF Settings changes arrive on another thread; re-read them here, on the game thread.
+		// OSF Settings changes arrive on another thread; re-read them here, inside the guard.
 		if (OSF::ConsumeChanged()) {
 			Settings::Get().Load();
 		}
@@ -590,10 +721,11 @@ namespace MIC::ConsolePanel
 				state.rateStart = now;
 			} else if (now - state.rateStart >= std::chrono::seconds(10)) {
 				const double seconds = std::chrono::duration<double>(now - state.rateStart).count();
-				REX::INFO("Task: {:.0f} runs a second, {:.0f} more skipped while one was running", state.rateRuns / seconds, state.rateBusy / seconds);
+				REX::INFO("Task: {:.0f} runs a second, {:.0f} skipped while busy; console per-frame call: {:.0f} a second, {:.0f} skipped while busy",
+					state.rateRuns / seconds, g_taskSkipped.exchange(0) / seconds,
+					g_hookCalls.exchange(0) / seconds, g_hookSkipped.exchange(0) / seconds);
 				state.rateStart = now;
 				state.rateRuns = 0;
-				state.rateBusy = 0;
 			}
 		}
 
@@ -601,51 +733,10 @@ namespace MIC::ConsolePanel
 		// set it through Console Command Runner). Checked every run, so it's off before the next click.
 		Highlight::KeepGameTintOff();
 
-		auto* ui = RE::UI::GetSingleton();
-		if (!ui) {
-			return;
-		}
-		static const RE::BSFixedString consoleName{ "Console" };
-		if (!ui->IsMenuOpen(consoleName)) {
+		if (!open) {
 			state.lastPrintedID = 0;  // print again for the same reference after reopening
 			state.nextRefresh = {};   // refresh right after reopening
 			Highlight::Hide();        // shown again on the first refresh after reopening
-			return;
 		}
-
-		// Show/hide key: acts on the press, not while held.
-		if (settings.toggleKey != 0) {
-			const bool held = (GetAsyncKeyState(static_cast<int>(settings.toggleKey)) & 0x8000) != 0;
-			if (held && !state.toggleHeld) {
-				state.hidden = !state.hidden;
-				SetPanelVisible(!state.hidden);
-			}
-			state.toggleHeld = held;
-		}
-
-		// Scroll keys, checked on every run so scrolling feels immediate: one step on press, then,
-		// after a short pause, another every iScrollRepeatMs while held.
-		if (settings.scrollKeys && state.scrollable && !state.hidden) {
-			const bool down = (GetAsyncKeyState(static_cast<int>(settings.scrollDownKey)) & 0x8000) != 0;
-			const bool up = (GetAsyncKeyState(static_cast<int>(settings.scrollUpKey)) & 0x8000) != 0;
-			const int  direction = down ? 1 : (up ? -1 : 0);
-			const auto repeat = std::chrono::milliseconds(std::max<std::uint32_t>(20, settings.scrollRepeatMs));
-			if (direction == 0) {
-				state.heldDirection = 0;
-			} else if (direction != state.heldDirection) {
-				state.heldDirection = direction;
-				state.nextScroll = now + std::max<Clock::duration>(repeat, std::chrono::milliseconds(300));
-				ScrollPanel(direction);
-			} else if (now >= state.nextScroll) {
-				state.nextScroll = now + repeat;
-				ScrollPanel(direction);
-			}
-		}
-
-		if (now < state.nextRefresh) {
-			return;
-		}
-		state.nextRefresh = now + std::chrono::milliseconds(std::max<std::uint32_t>(50, settings.refreshMs));
-		Update();
 	}
 }

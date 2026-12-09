@@ -143,6 +143,30 @@ The fill and outline the hand scanner, outpost building and the crafting menus d
 - Re-walking the same 3D on every refresh sets every instance's style again, and each set records a change in the renderer's tables (ID 48702 calls into the table's change list). 1.5.1 walks again only when the number of leaves under the root changes, counted with ID 126922 and a visitor of its own (`{ vtable; u32 count }`, slot 2 returns 0 to keep walking).
 - The game's tint (above) is kept at 0 while the mod's highlight is on: a reference tinted before then is cleared with ID 100069 and a zero color (`*ID 883606` is its first argument).
 
+## The console's per-frame call (1.5.2)
+
+A Scaleform movie is driven from one thread at a time: its memory heap has no lock against a second
+one. Up to 1.5.1 the panel ran from an SFSE permanent task, which SFSE runs about nine times a frame
+on varying threads, in parallel. A Trainwreck log with MIC 1.5.1 loaded shows the kind of crash
+this leads to (MIC isn't on its stack; the link is the mechanism, not proof): an access violation at `Starfield.exe+32A81D0` (`mov rdx,[r8+20h]`, R8 = 7) on the `IOManagerThread`, inside
+Scaleform's allocator taking a 0xB0-byte block from the console movie's heap while the console menu
+loaded (`BSScaleformMovieLoadTask`, `Console*` on the stack, the load-time ActionScript receiving
+`ControlMapData`). The free block's link had been overwritten earlier; the crash is where it was found.
+
+1.5.2 does all its work on the console movie inside the console menu's per-frame call instead:
+
+| ID | Address | What |
+|---|---|---|
+| **459993** | `144d07018` | `Console` primary vtable (RTTI `.?AVConsole@@`, locator offset 0). CommonLibSF's `VTABLE::Console` lists it second: `{ 459995 (+0x50), 459993, 459997 (+0x10) }` |
+| 130455 | `142542320` | `UI::AdvanceActiveMenus` (named in the fork): for each menu in `UI+0x430`, if flag `0x40` is set and slot `0x0A` (`IsMovieLoaded`) returns true (and bytes `+0xCD`, `+0xCE` are set), it calls **slot `0x0B`** as `(menu, float delta = UI+0x4F4, u64 UI+0x500)` and queues the menu in `UI+0x440`; then, in a second loop on the same thread, ID 130637 advances each queued menu |
+| 130637 | `142553ae0` | Per-menu advance: finds an object through the handle at `menu+0xA8` and calls its vtable `+0xC0` with the delta and `+0xC8` with `true`, storing the result in a renderer table (most likely the movie's Advance and render snapshot), then sets `menu+0xCF` |
+| 35606 | `1402b56d0` | `ret`: IMenu's slot `0x0B`, which `Console` keeps |
+
+- Slot `0x0B` is the menus' per-frame update: `HUDMenu` (114053), `MainMenu` (114101), `InventoryMenu` (91625), `MonocleMenu` (91907), `FavoritesMenu` (113944) and 29 other menus override it, and `HUDMenu`'s calls into its movie (`menu+0x88`) there.
+- 1.5.2 writes its own function into the `Console` vtable's slot `0x0B` (after checking the RTTI name), calls what was there, then does its work. It never calls into `UI` from there (the call comes from inside `UI::AdvanceActiveMenus`, which holds a read lock on ID 937070 around both loops, `+4` on entry and `-4` on exit, skipped when its thread already owns it); the SFSE task reads `UI::IsMenuOpen` and leaves the result in a flag.
+- `ConsoleLog::AddString` (113649), called from the per-frame call when `bPrintToConsole` is on, takes the console log's own spin lock (926378) and posts a UI message; nothing it reaches within four calls takes lock 937070.
+- Untested in game: that the console menu reaches slot `0x0B` every frame while open, and the thread it runs on (the debug log prints the first call's thread and how often it runs).
+
 ## Contributing to CommonLibSF
 
 `libxse/commonlibsf` (which OSF's fork syncs from) still has both at 0 in `include/RE/IDs.h`:

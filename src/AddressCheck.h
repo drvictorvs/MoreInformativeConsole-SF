@@ -17,7 +17,7 @@ namespace MIC::Address
 {
 	struct Features
 	{
-		bool core{ false };          // UI, form lookup, strings, RTTI casts, Scaleform: the panel itself
+		bool core{ false };          // UI, form lookup, strings, RTTI casts, Scaleform, the console vtable: the panel itself
 		bool consolePrint{ false };  // ConsoleLog: bPrintToConsole
 		bool location{ false };      // TESObjectREFR::GetCurrentLocation: the "Location" line
 		bool dataHandler{ false };   // TESDataHandler: "Defined in" plugin names

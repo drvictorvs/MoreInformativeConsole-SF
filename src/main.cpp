@@ -25,8 +25,12 @@ namespace
 			REX::ERROR("SFSE task interface unavailable; the console panel is disabled");
 			return;
 		}
-		// Runs once per frame on the game thread (SFSE's command-processing hook).
-		tasks->AddPermanentTask([]() { MIC::ConsolePanel::OnFrame(); });
+		// The panel runs in the console's own per-frame call; the task does the rest (SFSE runs it
+		// several times a frame, on varying threads, so it never touches the console movie).
+		if (!MIC::ConsolePanel::Install()) {
+			return;  // logged; leave the game untouched
+		}
+		tasks->AddPermanentTask([]() { MIC::ConsolePanel::OnTask(); });
 		REX::INFO("Console watcher registered");
 	}
 }

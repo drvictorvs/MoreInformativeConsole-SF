@@ -102,6 +102,16 @@ namespace MIC::GameID
 	// "[Highlight]" game settings (value IDs): fDefaultHighlightOutlineHardness, default 0.1.
 	inline constexpr REL::ID fDefaultHighlightOutlineHardness{ 820783 };
 
+	// The console menu's primary vtable (RTTI .?AVConsole@@, offset 0; CommonLibSF's VTABLE::Console[1]).
+	inline constexpr REL::ID ConsoleVTable{ 459993 };
+	// Slot 0x0B of every menu's primary vtable: void (IMenu*, float a_delta, std::uint64_t). Each frame,
+	// UI::AdvanceActiveMenus (ID 130455) calls it for every menu whose movie it is about to advance
+	// (flag 0x40 set and IsMovieLoaded(), slot 0x0A, true), on the thread that then advances those
+	// movies (ID 130637). HUDMenu, MainMenu, InventoryMenu and others do their per-frame movie updates
+	// there; IMenu's own (ID 35606) does nothing, and Console doesn't override it.
+	inline constexpr std::size_t kMenuPerFrameSlot = 0x0B;
+	inline constexpr REL::ID IMenu_PerFrame{ 35606 };
+
 	// Layouts confirmed on 1.16.244. CommonLibSF's compiled layout agrees (its offset comments are
 	// stale), except that its biped slot mask is 32-bit; the game's is 64-bit. Read only through SafeMemory.
 	namespace Layout

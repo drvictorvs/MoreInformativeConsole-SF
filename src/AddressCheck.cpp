@@ -91,6 +91,7 @@ namespace MIC::Address
 				{ GFxObj::GetMember, "GFx GetMember" },
 				{ GFxObj::SetMember, "GFx SetMember" },
 				{ GFxObj::Invoke, "GFx Invoke" },
+				{ GameID::ConsoleVTable, "Console menu vtable (found for this mod)" },
 			};
 			return ids;
 		}
